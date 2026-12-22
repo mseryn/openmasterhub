@@ -30,6 +30,9 @@ python3 integrations/vscode/package.py /tmp
 code --install-extension /tmp/openmasterhub-vscode-0.1.0.vsix
 ```
 
-Then run **Developer: Reload Window** in each open VS Code window, or restart VS Code. Check
+Then run **Developer: Reload Window** in each open VS Code window, including the Agents
+window, or restart VS Code. The extension declares support for the Agents window
+(`capabilities.agentsWindow.supported`), which runs only such extensions by default; that is
+where VS Code's agent sessions are answered. Check
 that it runs with `ls $XDG_RUNTIME_DIR/openmasterhub-vscode/` (one socket per window).
 Remove it with `code --uninstall-extension openmasterhub.openmasterhub-vscode`.
