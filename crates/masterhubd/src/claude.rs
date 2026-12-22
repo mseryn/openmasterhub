@@ -379,6 +379,9 @@ fn claude_dir() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".claude"))
 }
 
+/// Title of VS Code's Agents window, which lists the sessions of its own chat.
+const VSCODE_AGENTS_WINDOW: &str = "Agents";
+
 /// Bring a session to the front: open it in the desktop app when it lives there, then focus
 /// the window that holds its process (the desktop app, or the terminal it runs in). VS Code
 /// sessions go through [`bring_up_vscode`]. Blocks briefly; run it off the controller thread.
@@ -388,8 +391,18 @@ pub fn bring_up(pid: Option<u32>, file: Option<&SessionFile>) {
     {
         return bring_up_vscode(pid, f, Some(&link));
     }
-    // VS Code's own chat: its window, until a link can open the chat itself.
+    // VS Code's own chat: its window, until a link can open the chat itself. That is the Agents
+    // window when one is open (it shows every session of VS Code's agent host), else the
+    // window of the session's folder.
     if let Some(f) = file.filter(|f| f.entrypoint.as_deref() == Some(crate::copilot::ENTRYPOINT)) {
+        if let Some(pid) = pid
+            && crate::focus::has_window_titled(VSCODE_AGENTS_WINDOW)
+        {
+            match crate::focus::raise(pid, Some(VSCODE_AGENTS_WINDOW)) {
+                Ok(()) => return,
+                Err(e) => log::warn!("focusing the VS Code Agents window: {e:#}"),
+            }
+        }
         return bring_up_vscode(pid, f, None);
     }
     if let Some(link) = file.and_then(SessionFile::desktop_link) {

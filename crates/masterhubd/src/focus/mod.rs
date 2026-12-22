@@ -147,6 +147,11 @@ pub fn open_windows() -> anyhow::Result<Vec<masterhub_core::ipc::WindowInfo>> {
     Ok(windows.into_iter().map(|(class, title)| masterhub_core::ipc::WindowInfo { class, title }).collect())
 }
 
+/// Whether a window with exactly this title is open (false when the windows cannot be listed).
+pub fn has_window_titled(title: &str) -> bool {
+    window_list().is_ok_and(|w| w.iter().any(|(_, t)| t == title))
+}
+
 fn is_gui(class: &str) -> bool {
     class == masterhub_core::ipc::GUI_APP_ID || class.to_ascii_lowercase().starts_with("openmasterhub")
 }
