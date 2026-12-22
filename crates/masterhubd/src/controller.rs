@@ -249,6 +249,8 @@ pub struct Controller {
     desktop: crate::claude::desktop::DesktopSessions,
     /// Agent sessions in VS Code's own chat.
     copilot: crate::copilot::CopilotSessions,
+    /// Requests of VS Code chat sessions already put on the hub, by request id.
+    copilot_asked: std::collections::HashSet<String>,
     /// Counts status reports, to order sessions that started at the same time.
     reports: u64,
     /// The first session shown on the session keys, when there are more sessions than keys
@@ -370,6 +372,7 @@ impl Controller {
             statuses: HashMap::new(),
             desktop: Default::default(),
             copilot: Default::default(),
+            copilot_asked: Default::default(),
             reports: 0,
             session_offset: 0,
             ticks: 0,
@@ -1490,6 +1493,7 @@ impl Controller {
             | Action::Mute(_)
             | Action::Session(_)
             | Action::Sessions(_)
+            | Action::Focus(_)
             | Action::Obs(_)
             | Action::Media(_)
             | Action::Timer(_) => return false,
@@ -1783,7 +1787,9 @@ impl Controller {
                 Some(masterhub_core::ipc::SessionInfo {
                     slot: slot as u8,
                     source,
-                    name: r.file.as_ref().and_then(SessionFile::title).unwrap_or_else(|| "Claude".to_owned()),
+                    name: r.file.as_ref().and_then(SessionFile::title).unwrap_or_else(|| {
+                        if r.copilot { "VS Code chat" } else { "Claude" }.to_owned()
+                    }),
                     status: r.status,
                     since: r.changed_at,
                     detail: r.detail.clone(),
@@ -1848,7 +1854,31 @@ impl Controller {
         }
         let before = self.statuses.len();
         self.statuses.retain(|source, r| !r.copilot || open.iter().any(|s| &s.source == source));
+        self.ask_copilot_requests(&open);
         changed || self.statuses.len() != before
+    }
+
+    /// Put each new request a VS Code chat session waits on on the hub, while the companion
+    /// extension runs in VS Code to take the answer.
+    fn ask_copilot_requests(&mut self, open: &[crate::copilot::CopilotSession]) {
+        let waiting: Vec<_> = open.iter().filter_map(|s| Some((s, s.request.as_ref()?))).collect();
+        self.copilot_asked.retain(|id| waiting.iter().any(|(_, (rid, _))| rid == id));
+        let new: Vec<_> = waiting.into_iter().filter(|(_, (rid, _))| !self.copilot_asked.contains(rid)).collect();
+        if new.is_empty() || !crate::copilot::companion() {
+            return;
+        }
+        for (s, (rid, full)) in new {
+            self.copilot_asked.insert(rid.clone());
+            crate::copilot::ask_on_hub(crate::copilot::Question {
+                source: s.source.clone(),
+                name: s.file.title(),
+                short: s.asks.clone().unwrap_or_default(),
+                full: full.clone(),
+                resources: s.resources.clone(),
+                font: self.config.font.clone(),
+                ring: self.config.status.attention,
+            });
+        }
     }
 
     // ───────────────────────────── Claude Code sessions ─────────────────────────────

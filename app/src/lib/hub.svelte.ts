@@ -465,6 +465,7 @@ export function describe(a: Action | undefined): string {
   }
   if ('session' in a) return `Open Claude session ${a.session + 1}`;
   if ('sessions' in a) return a.sessions === 'prev' ? 'Previous Claude sessions' : 'Next Claude sessions';
+  if ('focus' in a) return `Bring up ${a.focus}`;
   if ('obs' in a) return describeObs(a.obs);
   if ('timer' in a) {
     const t = typeof a.timer === 'string' ? { command: a.timer } : a.timer;

@@ -92,6 +92,11 @@ fn run_one(req: Request, keyboard: &mut Keyboard, pending: &mut HashMap<String, 
         },
         Action::Obs(o) => crate::obs::run_action(o, req.value),
         Action::Media(m) => media::run(m, keyboard),
+        Action::Focus(app) => {
+            if let Err(e) = crate::focus::raise_app(&app) {
+                log::warn!("bringing up {app}: {e:#}");
+            }
+        }
         Action::HomeAssistant(h) => crate::homeassistant::run_action(h, req.value),
         // Navigation and sessions are handled by the controller and never reach this thread.
         Action::Page(_)

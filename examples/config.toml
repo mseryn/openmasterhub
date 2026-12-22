@@ -26,6 +26,9 @@
 #                                   shown before)
 #   { profile = "<profile name>" }  switch profile
 #   { session = 0 }                 bring up a Claude Code session by slot (see the widget)
+#   { focus = "Slack" }             bring up an app's window and switch to its workspace: its
+#                                   window class or app id, case-insensitive, * wildcards
+#                                   (GNOME with integrations/gnome-shell, so far)
 #   { sessions = "next" }           scroll the session keys by a page: "next" or "prev"
 #   { obs = { scene = "Live" } }    OBS Studio over its WebSocket server ([obs] below):
 #                                   scene, scenes = "next"|"prev", record, stream, replay,

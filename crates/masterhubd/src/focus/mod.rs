@@ -38,6 +38,22 @@ pub fn raise(pid: u32, title: Option<&str>) -> anyhow::Result<()> {
     }
 }
 
+/// Bring up the topmost window of an app, by window class or app id (case-insensitive, `*`
+/// wildcards), switching to its workspace.
+#[cfg(target_os = "linux")]
+pub fn raise_app(app: &str) -> anyhow::Result<()> {
+    if gnome::running() {
+        gnome::raise_class(app)
+    } else {
+        anyhow::bail!("bringing up an app works on GNOME with the OpenMasterHUB extension only, so far")
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn raise_app(_app: &str) -> anyhow::Result<()> {
+    anyhow::bail!("bringing up an app is not supported on this platform yet")
+}
+
 /// How the focused window is found (`get_system_info`), if any backend applies.
 #[cfg(target_os = "linux")]
 pub fn backend() -> Option<&'static str> {

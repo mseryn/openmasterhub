@@ -19,6 +19,12 @@ const INTERFACE = `
       <arg type="s" direction="in" name="title"/>
       <arg type="b" direction="out" name="raised"/>
     </method>
+    <!-- Focus the topmost window whose class or app id matches pattern (case-insensitive,
+         * wildcards), e.g. "Slack". -->
+    <method name="RaiseClass">
+      <arg type="s" direction="in" name="pattern"/>
+      <arg type="b" direction="out" name="raised"/>
+    </method>
     <!-- Class and title of the normal windows, top first. -->
     <method name="Windows">
       <arg type="a(ss)" direction="out" name="windows"/>
@@ -47,6 +53,20 @@ class Service {
             return true;
         }
         return false;
+    }
+
+    RaiseClass(pattern) {
+        const escaped = pattern.trim().toLowerCase().replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+        if (!escaped)
+            return false;
+        const re = new RegExp(`^${escaped}$`);
+        const ids = w => [w.get_wm_class(), w.get_wm_class_instance(), w.get_gtk_application_id(), w.get_sandboxed_app_id()]
+            .filter(Boolean).map(id => id.toLowerCase().replace(/\.desktop$/, ''));
+        const target = windows().find(w => ids(w).some(id => re.test(id)));
+        if (!target)
+            return false;
+        Main.activateWindow(target);
+        return true;
     }
 
     Windows() {

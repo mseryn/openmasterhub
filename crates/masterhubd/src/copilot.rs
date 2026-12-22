@@ -43,13 +43,18 @@ pub struct CopilotSession {
     pub file: SessionFile,
     /// What it asks to do while it waits ("Shell cargo test"), else `None`.
     pub asks: Option<String>,
+    /// The request it waits on: its id and, in full, what it asks.
+    pub request: Option<(String, String)>,
+    /// How VS Code names the session (`copilotcli:/<id>`, `ahp-chat://…`), for the companion
+    /// extension.
+    pub resources: Vec<String>,
 }
 
 #[derive(Default)]
 pub struct CopilotSessions {
     logs: HashMap<String, Log>,
-    titles: HashMap<String, String>,
-    titles_read: Option<Instant>,
+    chats: HashMap<String, Chat>,
+    chats_read: Option<Instant>,
 }
 
 impl CopilotSessions {
@@ -74,17 +79,18 @@ impl CopilotSessions {
             open.push((id, pid));
         }
         self.logs.retain(|id, _| open.iter().any(|(o, _)| o == id));
-        if !open.is_empty() && self.titles_read.is_none_or(|t| t.elapsed() >= TITLES_EVERY) {
-            self.titles = titles().unwrap_or_else(|e| {
-                log::debug!("VS Code chat titles: {e:#}");
-                std::mem::take(&mut self.titles)
+        if !open.is_empty() && self.chats_read.is_none_or(|t| t.elapsed() >= TITLES_EVERY) {
+            self.chats = chats().unwrap_or_else(|e| {
+                log::debug!("VS Code chats: {e:#}");
+                std::mem::take(&mut self.chats)
             });
-            self.titles_read = Some(Instant::now());
+            self.chats_read = Some(Instant::now());
         }
         open.into_iter()
             .map(|(id, pid)| {
                 let log = &self.logs[&id];
                 let asking = log.asking(now_ms);
+                let chat = self.chats.get(&id);
                 let status = if asking.is_some() {
                     Status::Attention
                 } else if log.in_turn {
@@ -94,13 +100,21 @@ impl CopilotSessions {
                 };
                 let file = SessionFile {
                     pid: Some(pid),
-                    name: self.titles.get(&id).cloned(),
+                    name: chat.and_then(|c| c.title.clone()),
                     cwd: log.cwd.clone(),
                     entrypoint: Some(ENTRYPOINT.into()),
                     session_id: Some(id.clone()),
                     ..Default::default()
                 };
-                CopilotSession { source: format!("copilot:{id}"), status, pid, file, asks: asking.map(str::to_owned) }
+                CopilotSession {
+                    source: format!("copilot:{id}"),
+                    status,
+                    pid,
+                    file,
+                    asks: asking.map(|(_, p)| p.short.clone()),
+                    request: asking.map(|(rid, p)| (rid.to_owned(), p.full.clone())),
+                    resources: chat.map(|c| c.resources.clone()).unwrap_or_default(),
+                }
             })
             .collect()
     }
@@ -136,11 +150,21 @@ struct Log {
     /// The start of a line not finished yet.
     partial: Vec<u8>,
     in_turn: bool,
-    /// Open permission requests: id → (when, in ms since the epoch; what it asks).
-    pending: HashMap<String, (i64, String)>,
+    /// Open permission requests, by id.
+    pending: HashMap<String, Pending>,
     cwd: Option<PathBuf>,
     /// Shut down without being resumed.
     ended: bool,
+}
+
+#[derive(Debug)]
+struct Pending {
+    /// When, in ms since the epoch.
+    at: i64,
+    /// "Shell cargo test", for a key.
+    short: String,
+    /// The whole command or path, for the dial.
+    full: String,
 }
 
 #[derive(Deserialize)]
@@ -229,7 +253,8 @@ impl Log {
             "assistant.turn_end" => self.in_turn = false,
             "permission.requested" => {
                 let (Some(id), Some(at)) = (d["requestId"].as_str(), e.timestamp.as_deref().and_then(millis)) else { return };
-                self.pending.insert(id.to_owned(), (at, asks(&d["promptRequest"])));
+                let p = &d["promptRequest"];
+                self.pending.insert(id.to_owned(), Pending { at, short: asks(p), full: question(p) });
             }
             "permission.completed" => {
                 if let Some(id) = d["requestId"].as_str() {
@@ -240,13 +265,13 @@ impl Log {
         }
     }
 
-    /// What the oldest request open for [`ASKING`] asks, if any.
-    fn asking(&self, now_ms: i64) -> Option<&str> {
+    /// The oldest request open for [`ASKING`], if any.
+    fn asking(&self, now_ms: i64) -> Option<(&str, &Pending)> {
         self.pending
-            .values()
-            .filter(|(at, _)| now_ms - at >= ASKING.as_millis() as i64)
-            .min_by_key(|(at, _)| *at)
-            .map(|(_, asks)| asks.as_str())
+            .iter()
+            .filter(|(_, p)| now_ms - p.at >= ASKING.as_millis() as i64)
+            .min_by_key(|(_, p)| p.at)
+            .map(|(id, p)| (id.as_str(), p))
     }
 }
 
@@ -270,24 +295,49 @@ fn asks(p: &serde_json::Value) -> String {
     if s.chars().count() > 48 { s.chars().take(47).collect::<String>() + "…" } else { s }
 }
 
-/// The chats' titles in VS Code, by the harness's session id.
-fn titles() -> anyhow::Result<HashMap<String, String>> {
+/// The whole request, as far as the dial has room: "Shell\ncargo test --locked".
+fn question(p: &serde_json::Value) -> String {
+    let field = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let mut kind = field("kind").unwrap_or("tool").to_owned();
+    if let Some(c) = kind.get_mut(..1) {
+        c.make_ascii_uppercase();
+    }
+    let target = field("fullCommandText").or_else(|| field("fileName")).or_else(|| field("path")).or_else(|| field("intention"));
+    let text = match target {
+        Some(t) => format!("{kind}\n{t}"),
+        None => kind,
+    };
+    let max = crate::mcp::ask::MAX_QUESTION;
+    if text.chars().count() > max { text.chars().take(max - 1).collect::<String>() + "…" } else { text }
+}
+
+/// What VS Code knows about a chat.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Chat {
+    title: Option<String>,
+    resources: Vec<String>,
+}
+
+/// VS Code's chats, by the harness's session id: title and the URIs that name the session.
+fn chats() -> anyhow::Result<HashMap<String, Chat>> {
     use rusqlite::{Connection, OpenFlags};
     let db = agent_host_db().ok_or_else(|| anyhow::anyhow!("no VS Code config folder"))?;
     let conn = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     conn.busy_timeout(Duration::from_millis(200))?;
-    let mut stmt = conn.prepare("SELECT provider_data, metadata FROM chats_v2")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)))?;
+    let mut stmt = conn.prepare("SELECT provider_data, metadata, owner_session_uri, chat_uri FROM chats_v2")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))
+    })?;
     let mut out = HashMap::new();
-    for (provider, meta) in rows.flatten() {
+    for (provider, meta, owner, chat) in rows.flatten() {
         let json = |s: Option<String>| s.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
-        let (Some(provider), Some(meta)) = (json(provider), json(meta)) else { continue };
-        let (Some(id), Some(title)) = (provider["sdkSessionId"].as_str(), meta.pointer("/data/summary").and_then(|s| s.as_str())) else {
-            continue;
-        };
-        if !title.trim().is_empty() {
-            out.insert(id.to_owned(), title.trim().to_owned());
-        }
+        let Some(provider) = json(provider) else { continue };
+        let Some(id) = provider["sdkSessionId"].as_str() else { continue };
+        let title = json(meta)
+            .and_then(|m| m.pointer("/data/summary").and_then(|s| s.as_str()).map(str::trim).map(str::to_owned))
+            .filter(|t| !t.is_empty());
+        let resources = [owner, chat].into_iter().flatten().filter(|r| r.contains(':')).collect();
+        out.insert(id.to_owned(), Chat { title, resources });
     }
     Ok(out)
 }
@@ -302,6 +352,132 @@ fn agent_host_db() -> Option<PathBuf> {
         std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?
     };
     Some(base.join("Code").join("User").join("globalStorage").join("agent-host.db"))
+}
+
+// ───────────────────── Answering from the hub (integrations/vscode) ─────────────────────
+
+/// The companion extension's sockets, one per VS Code window.
+#[cfg(unix)]
+fn companion_sockets() -> Vec<PathBuf> {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let Ok(entries) = std::fs::read_dir(base.join("openmasterhub-vscode")) else { return Vec::new() };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        // `<pid>.sock`; a window that crashed leaves its socket behind.
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "sock")
+                && p.file_stem().and_then(|s| s.to_str()?.parse().ok()).is_some_and(crate::controller::process_alive)
+        })
+        .collect()
+}
+
+#[cfg(not(unix))]
+fn companion_sockets() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+#[cfg(unix)]
+fn send(path: &Path, msg: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    let mut s = UnixStream::connect(path)?;
+    s.set_read_timeout(Some(Duration::from_secs(3)))?;
+    s.set_write_timeout(Some(Duration::from_secs(1)))?;
+    writeln!(s, "{msg}")?;
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line)?;
+    Ok(serde_json::from_str(&line)?)
+}
+
+#[cfg(not(unix))]
+fn send(_path: &Path, _msg: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
+    anyhow::bail!("not supported on this platform yet")
+}
+
+/// Whether the companion extension runs in a VS Code window, so the hub can answer requests.
+pub fn companion() -> bool {
+    !companion_sockets().is_empty()
+}
+
+/// Ask every VS Code window to accept (or skip) the pending request of the session named by
+/// `resources`; only a window that shows that chat acts. How many windows took the message.
+fn answer(resources: &[String], accept: bool) -> usize {
+    let msg = serde_json::json!({ "action": if accept { "accept" } else { "skip" }, "resources": resources });
+    companion_sockets()
+        .iter()
+        .filter(|path| match send(path, &msg) {
+            Ok(reply) if reply["ok"] == true => true,
+            Ok(reply) => {
+                log::warn!("VS Code companion {}: {}", path.display(), reply["error"]);
+                false
+            }
+            Err(e) => {
+                log::debug!("VS Code companion {}: {e:#}", path.display());
+                false
+            }
+        })
+        .count()
+}
+
+/// A session's request to put on the hub.
+pub struct Question {
+    pub source: String,
+    pub name: Option<String>,
+    /// "Shell cargo test", as the session's `doing` shows it while it waits on this request.
+    pub short: String,
+    /// The whole request, for the dial.
+    pub full: String,
+    pub resources: Vec<String>,
+    pub font: Option<PathBuf>,
+    pub ring: masterhub_core::config::Color,
+}
+
+/// Show the request on the dial and **Allow** and **Skip** on the top row until it is answered
+/// on a key or in VS Code (the session stops waiting on it), on a thread of its own.
+pub fn ask_on_hub(q: Question) {
+    let spawned = std::thread::Builder::new().name("copilot-ask".into()).spawn(move || {
+        use crate::mcp::ask::{self, Answer, Ask};
+        use masterhub_core::config::Color;
+        let choices = vec![("Allow".to_owned(), Color::parse("#2da44e")), ("Skip".to_owned(), Color::parse("#cf222e"))];
+        let Ok(mut ask) = Ask::new(q.full.clone(), choices, q.font.clone()) else { return };
+        (ask.ring, ask.from) = (q.ring, q.name.clone());
+        let checked = std::cell::Cell::new(Instant::now());
+        let poll = || {
+            if checked.get().elapsed() < Duration::from_secs(1) {
+                return None;
+            }
+            checked.set(Instant::now());
+            (!still_waiting(&q.source, &q.short)).then_some(Answer::Cancelled)
+        };
+        let accept = match ask::run(&ask, &poll, &|| {}) {
+            Ok(Answer::Chose(label)) => label == "Allow",
+            Ok(_) => return,
+            Err(e) => return log::warn!("asking on the hub for {}: {e:#}", q.source),
+        };
+        let windows = answer(&q.resources, accept);
+        log::info!("{} {}: sent to {windows} VS Code window(s)", if accept { "allowed" } else { "skipped" }, q.source);
+        // The session's log says whether it took: the request is gone within a moment.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(300));
+            if !still_waiting(&q.source, &q.short) {
+                return;
+            }
+        }
+        log::warn!("{}: VS Code did not take the answer; is the chat open in a VS Code window?", q.source);
+    });
+    if let Err(e) = spawned {
+        log::error!("starting a hub question: {e}");
+    }
+}
+
+/// Whether the session still waits on the request that shows as `short`.
+fn still_waiting(source: &str, short: &str) -> bool {
+    use masterhub_core::ipc::{Request, SessionInfo, call_once};
+    let Ok(v) = call_once(Request::GetSessions) else { return false };
+    let Ok(sessions) = serde_json::from_value::<Vec<SessionInfo>>(v) else { return false };
+    sessions.iter().any(|s| s.source == source && s.status == Status::Attention && s.detail.doing.as_deref() == Some(short))
 }
 
 #[cfg(test)]
@@ -338,14 +514,15 @@ mod tests {
         log.update(&path);
         assert_eq!(log.cwd.as_deref(), Some(Path::new("/home/u/proj")));
         assert!(log.in_turn);
-        assert_eq!(log.asking(at("2026-12-21T10:00:02.100Z")), None, "VS Code may still answer it itself");
-        assert_eq!(log.asking(at("2026-12-21T10:00:03.000Z")), Some("Shell cargo test --locked"));
+        assert!(log.asking(at("2026-12-21T10:00:02.100Z")).is_none(), "VS Code may still answer it itself");
+        let (id, p) = log.asking(at("2026-12-21T10:00:03.000Z")).unwrap();
+        assert_eq!((id, p.short.as_str(), p.full.as_str()), ("r1", "Shell cargo test --locked", "Shell\ncargo test --locked\nmore"));
 
         writeln!(f, r#""decisionSource":"human_response"}},"timestamp":"2026-12-21T10:00:09.000Z"}}"#).unwrap();
         writeln!(f, "{}", line("assistant.turn_end", r#"{"turnId":"1"}"#, "2026-12-21T10:00:10.000Z")).unwrap();
         f.flush().unwrap();
         log.update(&path);
-        assert_eq!(log.asking(at("2026-12-21T10:00:20.000Z")), None);
+        assert!(log.asking(at("2026-12-21T10:00:20.000Z")).is_none());
         assert!(!log.in_turn);
 
         writeln!(f, "{}", line("permission.requested", r#"{"requestId":"r2","promptRequest":{"kind":"write","fileName":"a.md"}}"#, "2026-12-21T10:00:11.000Z")).unwrap();

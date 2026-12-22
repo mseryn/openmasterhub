@@ -1,7 +1,7 @@
 # Plan: VS Code chat sessions on the hub
 
-Status: phase 1 built and running (2026-12-21); phases 2 and 3 planned. Branch
-`feat/hub-approve-permissions`.
+Status: phase 1 running (2026-12-21); phase 2 built (2026-12-22), its companion extension
+not installed yet; phase 3 planned. Branch `feat/hub-approve-permissions`.
 
 Goal: the agent sessions in VS Code's own chat (any model: LiteLLM, Argo, Copilot) get the
 same treatment as Claude Code sessions. Each session gets a key with its status. The Base
@@ -115,12 +115,28 @@ A new source in `masterhubd` (`crates/masterhubd/src/copilot.rs`, beside `claude
 - Approving from the hub must never approve a different request than the one shown, so the
   `requestId` check in phase 2 is required, not optional.
 
+## Phase 2 status
+
+- Built: the companion extension `integrations/vscode`. One socket per VS Code window. It
+  runs `acceptTool` / `skipTool` with `{ sessionResource }` for each of the session's names
+  (`owner_session_uri`, `chat_uri` from `chats_v2`), and does nothing in windows that do not
+  show the chat. `copilot::ask_on_hub` puts the request on the dial with Allow and Skip, but
+  only while the extension runs. It cancels when the session stops waiting on that request,
+  and checks the log afterwards.
+- Tested: the extension's socket protocol in Node with a stand-in `vscode` module (ping,
+  accept, bad input, permissions, cleanup).
+- Not tested yet: which of the two names VS Code's chat panels use (the unknown from
+  experiment B). Install it (`integrations/vscode/README.md`), reload the windows, then answer
+  a real request from the hub. If neither name matches, nothing happens, and the service
+  logs "VS Code did not take the answer".
+
 ## Later
 
-- **A key that jumps to Slack** (or any app), switching to its workspace. Add a
-  `RaiseClass(s class)` method to the GNOME extension, plus an action such as
-  `{ focus = "Slack" }` that calls it (the class from `Windows()`). The other desktops can use
-  their own raise. Launching the app as a fallback is optional.
+- **Slack key: built (2026-12-22).** A `focus` action (`{ focus = "Slack" }`), the GNOME
+  extension's `RaiseClass`, and an "App" kind in the app's action editor. Key 11 of the
+  user's config. Not tested live yet: needs the extension loaded (re-login). No fallback that
+  launches the app yet; for Slack closed to the tray, `RaiseClass` finds no window.
+  Hyprland, Sway and KDE could implement `raise_app` with their own raise.
 
 ## Phase 1 status
 

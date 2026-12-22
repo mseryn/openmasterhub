@@ -46,6 +46,15 @@ pub fn raise(pid: u32, title: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Focus the topmost window whose class or app id matches `pattern` (case-insensitive, `*`
+/// wildcards).
+pub fn raise_class(pattern: &str) -> Result<()> {
+    if !call::<bool>("RaiseClass", &(pattern,))? {
+        bail!("no window of {pattern}");
+    }
+    Ok(())
+}
+
 /// Class and title of the open windows, top first.
 pub fn window_list() -> Result<Vec<(String, String)>> {
     call("Windows", &())

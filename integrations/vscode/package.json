@@ -1,0 +1,14 @@
+{
+  "name": "openmasterhub-vscode",
+  "displayName": "OpenMasterHUB",
+  "description": "Lets the OpenMasterHUB service answer the pending tool approval of a VS Code chat session from a key on the MasterHUB.",
+  "version": "0.1.0",
+  "publisher": "openmasterhub",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/hoxton314/openmasterhub" },
+  "engines": { "vscode": "^1.100.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "extensionKind": ["ui"]
+}

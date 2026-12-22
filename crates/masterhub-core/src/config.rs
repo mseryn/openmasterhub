@@ -1418,6 +1418,9 @@ pub enum Action {
     Session(u8),
     /// Scroll the Claude Code session keys by a page: `"next"` or `"prev"`.
     Sessions(String),
+    /// Bring an app's window to the front, switching to its workspace: its window class or app
+    /// id, case-insensitive, `*` wildcards (`"Slack"`). On GNOME with the OpenMasterHUB extension.
+    Focus(String),
     /// Control OBS Studio over obs-websocket (see [`ObsAction`] and [`ObsSettings`]).
     Obs(ObsAction),
     /// Media player: `"playpause"`, `"play"`, `"pause"`, `"stop"`, `"next"` or `"prev"`, or

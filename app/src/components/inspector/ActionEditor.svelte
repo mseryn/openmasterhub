@@ -79,6 +79,7 @@
       case 'profile': return cycle ? { profile: 'next' } : profileNames[0] ? { profile: profileNames[0] } : undefined;
       case 'setup': return setupAction ? { setup: 'next' } : pin ? { pin: 'toggle' } : undefined;
       case 'session': return { session: 0 };
+      case 'focus': return undefined;
       case 'obs': return fader ? undefined : { obs: { record: 'toggle' } };
       case 'timer': return fader ? undefined : { timer: 'toggle' };
       case 'homeassistant': return undefined;
@@ -235,6 +236,12 @@
         <Info size={12} class="inl" /> Runs with <code>{WINDOWS ? 'cmd /C' : 'sh -c'}</code> from your home folder. Faders replace <code>{'{value}'}</code> with 0–100.
         {#if fader && liveValue !== undefined}Right now: <b>{liveValue}</b>.{/if}
       </Hint>
+    </div>
+  {:else if kind === 'focus'}
+    <div class="stack">
+      <label class="cap t-small" for="focus-app">Window class or app id</label>
+      <input id="focus-app" class="t-mono" spellcheck="false" placeholder="Slack" value={value && 'focus' in value ? value.focus : ''} oninput={(e) => onchange(e.currentTarget.value.trim() ? { focus: e.currentTarget.value.trim() } : undefined)} />
+      <Hint>Brings up that app's window and switches to its workspace. <code>*</code> matches anything (<code>org.gnome.*</code>). Needs the OpenMasterHUB GNOME Shell extension.</Hint>
     </div>
   {:else if kind === 'volume' || kind === 'mute'}
     <AudioEditor {value} {kind} defaultVolume={volumeDefault} {onchange} onkind={(k) => (kind = k)} />

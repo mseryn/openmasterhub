@@ -194,6 +194,8 @@ pub mod capability {
     pub const MODULE_BRIGHTNESS: &str = "module_brightness";
     /// `obs` actions and widgets, `[obs]` and `get_obs`.
     pub const OBS: &str = "obs";
+    /// `focus` actions: bring up an app's window.
+    pub const FOCUS: &str = "focus";
     /// `homeassistant` actions, widgets and conditions, `[homeassistant]` and `get_homeassistant`.
     pub const HOMEASSISTANT: &str = "homeassistant";
     /// `when` and `active` on keys and the dial, and `[[leds.rule]]`.

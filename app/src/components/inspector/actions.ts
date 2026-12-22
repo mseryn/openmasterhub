@@ -1,11 +1,11 @@
 // Action kinds for the editor: icons, availability by capability, and the forms of audio actions.
 
-import { ArrowDownToLine, Bot, CornerUpLeft, Folder, House, Keyboard, LayoutGrid, Layers, Music, Radio, Terminal, Timer, UserRound, Volume2, VolumeX } from 'lucide-svelte';
+import { AppWindow, ArrowDownToLine, Bot, CornerUpLeft, Folder, House, Keyboard, LayoutGrid, Layers, Music, Radio, Terminal, Timer, UserRound, Volume2, VolumeX } from 'lucide-svelte';
 import { hasCapability } from '../../lib/hub.svelte';
 import type { Action, AudioTarget, MediaCommand, Mute, TimerCommand } from '../../lib/types';
 import type { Icon } from '../ui/icon';
 
-export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'media' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'obs' | 'timer' | 'homeassistant';
+export type Kind = 'keys' | 'cmd' | 'volume' | 'mute' | 'media' | 'page' | 'folder' | 'back' | 'profile' | 'setup' | 'session' | 'focus' | 'obs' | 'timer' | 'homeassistant';
 
 export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'keys', label: 'Keys', icon: Keyboard },
@@ -19,6 +19,7 @@ export const KINDS: { k: Kind; label: string; icon: Icon }[] = [
   { k: 'profile', label: 'Profile', icon: UserRound },
   { k: 'setup', label: 'Setup', icon: Layers },
   { k: 'session', label: 'Claude', icon: Bot },
+  { k: 'focus', label: 'App', icon: AppWindow },
   { k: 'obs', label: 'OBS', icon: Radio },
   { k: 'timer', label: 'Timer', icon: Timer },
   { k: 'homeassistant', label: 'Home Assistant', icon: House },
@@ -33,6 +34,7 @@ export function kindAvailable(k: Kind): boolean {
   if (k === 'media') return hasCapability('media');
   if (k === 'timer') return hasCapability('timer');
   if (k === 'homeassistant') return hasCapability('homeassistant');
+  if (k === 'focus') return hasCapability('focus');
   return k !== 'setup' || hasCapability('setup_action') || hasCapability('pin');
 }
 
@@ -47,6 +49,7 @@ export function kindOf(a: Action | undefined): Kind | undefined {
   if ('back' in a) return 'back';
   if ('setup' in a || 'pin' in a) return 'setup';
   if ('session' in a || 'sessions' in a) return 'session';
+  if ('focus' in a) return 'focus';
   if ('obs' in a) return 'obs';
   if ('media' in a) return 'media';
   if ('timer' in a) return 'timer';

@@ -18,6 +18,8 @@ export type Action =
   | { mute: Mute | ({ state: Mute } & AudioTarget) }
   | { session: number } // slot of a Claude Code session
   | { sessions: 'next' | 'prev' } // scroll the Claude Code session keys a page
+  /** Bring up an app's window by window class or app id, `*` wildcards (capability `focus`). */
+  | { focus: string }
   | { obs: ObsAction } // OBS Studio over obs-websocket (capability `obs`)
   /** The media player; without `player`, the one playing (capability `media`). */
   | { media: MediaCommand | { command: MediaCommand; player?: string } }
