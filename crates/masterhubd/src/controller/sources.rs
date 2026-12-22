@@ -177,7 +177,7 @@ widget = { kind = "agent_session", provider = "opencode", navigate = true }
         complete(&keys, start);
         c.handle(Msg::Claim {
             claim: 17, name: "Agent question".into(), controls: Controls { keys: vec![0], dial: true, ..Default::default() },
-            apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()),
+            apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()), session: None,
         });
         c.handle(Msg::Frame { claim: 17, target: TARGET_DIAL, jpeg: pixels.clone() });
         complete(&dial, start);

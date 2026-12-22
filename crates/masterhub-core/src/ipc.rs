@@ -173,6 +173,8 @@ pub mod capability {
     pub const PIN: &str = "pin";
     pub const EXCEPT_SETUPS: &str = "except_setups";
     pub const BLINK_ON_SETUP: &str = "blink_on_setup";
+    /// `status.ask_on_press`.
+    pub const ASK_ON_PRESS: &str = "ask_on_press";
     pub const KNOB_VOLUME: &str = "knob_volume";
     pub const FACE_FIT: &str = "face_fit";
     pub const WIDGET_REFRESH: &str = "widget_refresh";
@@ -405,6 +407,10 @@ pub enum Request {
         /// The claiming program's name, for the claim list (else taken from its process).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<String>,
+        /// The session a question is about (`claude:<id>`, `copilot:<id>`). With
+        /// `status.ask_on_press`, the question waits for a press of that session's key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
     },
     Release { claim: u64 },
     /// Key and dial screen backlight, 0..=100, or `None` for the config's level. Ends with

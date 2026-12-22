@@ -67,6 +67,7 @@ fn decide(input: &HookInput) -> Result<Option<Value>> {
         q.ring = ring;
     }
     q.from = session(&source).map(|s| s.name).or_else(|| folder_name(input.cwd.as_deref()));
+    q.session = Some(source.clone());
 
     let started = Instant::now();
     let checked = Cell::new(started);

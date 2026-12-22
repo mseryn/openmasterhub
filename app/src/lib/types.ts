@@ -285,6 +285,9 @@ export interface StatusLeds {
   sort?: 'started' | 'changed' | 'urgent';
   /** Base LED blinks twice on a setup change (default true; capability `blink_on_setup`). */
   blink_on_setup?: boolean;
+  /** A session's approval waits for its key: first press shows the choices, the next brings the
+   *  session up (default false; capability `ask_on_press`). */
+  ask_on_press?: boolean;
   /** Opt in to attention alerts from session sources. */
   source_attention?: boolean;
 }
@@ -493,6 +496,7 @@ export type Capability =
   | 'except_setups'
   | 'session_sources_v1'
   | 'blink_on_setup'
+  | 'ask_on_press'
   | 'knob_volume'
   | 'face_fit'
   | 'widget_refresh'

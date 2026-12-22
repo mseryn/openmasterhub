@@ -197,6 +197,7 @@ pub const CAPABILITIES: &[&str] = &[
     capability::PIN,
     capability::EXCEPT_SETUPS,
     capability::BLINK_ON_SETUP,
+    capability::ASK_ON_PRESS,
     capability::FACE_FIT,
     capability::WIDGET_REFRESH,
     capability::IDENTIFY,
@@ -322,7 +323,7 @@ fn handle(
             json(serde_json::json!({ "level": level, "muted": muted }))
         }
         Request::GetSessions => json(&snapshot.lock().unwrap().sessions),
-        Request::Claim { name, controls, apps, priority, program } => {
+        Request::Claim { name, controls, apps, priority, program, session } => {
             if controls.is_empty() {
                 bail!("claim names no controls");
             }
@@ -337,7 +338,7 @@ fn handle(
             let priority = crate::mcp::claim_priority(&name, program.as_deref(), priority, claim);
             claims.push(claim);
             let program = program.or_else(|| peer.program.clone());
-            controller.send(Msg::Claim { claim, name, controls, apps, priority, pid: peer.pid, program })?;
+            controller.send(Msg::Claim { claim, name, controls, apps, priority, pid: peer.pid, program, session })?;
             json(serde_json::json!({ "claim": claim }))
         }
         Request::RunAction { action, value } => {
@@ -555,7 +556,7 @@ mod tests {
         // are used by the Tauri side only).
         let known = [
             capability::SETUPS, capability::BASE, capability::HOLD, capability::LONG_PRESS, capability::KEY_LONG_PRESS, capability::IDLE_MINUTES, capability::TIMER, capability::ICONS, capability::SETUP_ACTION,
-            capability::PROFILE_CYCLE, capability::PIN, capability::EXCEPT_SETUPS, capability::BLINK_ON_SETUP,
+            capability::PROFILE_CYCLE, capability::PIN, capability::EXCEPT_SETUPS, capability::BLINK_ON_SETUP, capability::ASK_ON_PRESS,
             capability::KNOB_VOLUME, capability::FACE_FIT, capability::WIDGET_REFRESH, capability::IDENTIFY,
             capability::NEEDS_REPLUG, capability::SYSTEM_INFO, capability::PREVIEW_PROFILE, capability::RELEASE_CLAIM,
             capability::CLAIM_DETAILS, capability::WINDOW_TITLES, capability::PAUSE, capability::MODULE_BRIGHTNESS,

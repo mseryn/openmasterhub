@@ -207,6 +207,17 @@ back within a second or two; this needs the status hooks above. Pressing the dia
 answer to Claude Code's prompt, and so does the hook when the service, the keypad or the dial is
 missing. Several requests at once queue on the top row in arrival order.
 
+To keep the keys and dial as they are until you look, set `ask_on_press`: the session's key
+and the Base flash, the first press of that key shows the request and its choices, and the next
+press brings the session up. The choices then go on the top row, or on the middle row when the
+session's key is in the top row, so it stays in view. A profile without session keys shows
+requests at once, as before. VS Code chat requests (**Allow** and **Skip**) work the same way.
+
+```toml
+[status]
+ask_on_press = true
+```
+
 Add it next to the status hook (Linux: give the full path when `~/.cargo/bin` is not on the
 `PATH` of the program that starts Claude Code, such as VS Code):
 

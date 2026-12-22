@@ -302,6 +302,7 @@ name="Main"
             priority: 10,
             pid: None,
             program: None,
+            session: None,
         });
         hub.handle(Msg::Frame { claim: 3, target: 1, jpeg: frame.clone() });
         hub.handle(Msg::Backlight { claim: 3, level: Some(20) });

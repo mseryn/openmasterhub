@@ -38,6 +38,12 @@
         onchange={(v) => flag((cfg) => (cfg.status = { ...cfg.status, source_attention: v }), 'agent session alerts')} />
     </Row>
   {/if}
+  {#if hasCapability('ask_on_press')}
+    <Row label="Show approvals when I press the session's key" help="The key flashes; the first press shows Allow and Deny, the next brings the session up">
+      <Toggle title="Show approvals on the session key's press" checked={c.status?.ask_on_press ?? false}
+        onchange={(v) => flag((cfg) => (cfg.status = { ...cfg.status, ask_on_press: v }), 'approvals on press')} />
+    </Row>
+  {/if}
   <Row label="Blink twice when the setup changes" help={hasCapability('blink_on_setup') ? undefined : 'Needs a newer service'}>
     <Toggle
       title="Blink twice when the setup changes"

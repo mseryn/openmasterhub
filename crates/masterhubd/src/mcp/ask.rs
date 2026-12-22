@@ -37,6 +37,9 @@ pub struct Ask {
     pub from: Option<String>,
     /// The dial's ring: the config's `attention` colour.
     pub ring: Color,
+    /// The session it is about (`claude:<id>`): with `status.ask_on_press`, the service shows
+    /// it when that session's key is pressed, on whichever row of keys it picks.
+    pub session: Option<String>,
 }
 
 /// How an ask ended.
@@ -66,7 +69,7 @@ impl Ask {
                 Ok((label, color.unwrap_or_else(|| Color::parse(PALETTE[i]).expect("palette colour"))))
             })
             .collect::<Result<_>>()?;
-        Ok(Self { question, choices, font, from: None, ring: Color::parse("#ff4000").expect("colour") })
+        Ok(Self { question, choices, font, from: None, ring: Color::parse("#ff4000").expect("colour"), session: None })
     }
 }
 
@@ -98,6 +101,7 @@ pub fn run(ask: &Ask, poll: &dyn Fn() -> Option<Answer>, waiting: &dyn Fn()) -> 
         apps: Vec::new(),
         priority: priority(),
         program: Some(QUESTION_PROGRAM.into()),
+        session: ask.session.clone(),
     })?;
     let claim = r["claim"].as_u64().ok_or_else(|| anyhow!("the service gave no claim id"))?;
     // Subscribe before checking the snapshot so a disconnect cannot be missed.
@@ -147,7 +151,9 @@ fn priority_at(tenths: u64) -> i32 {
 fn wait(conn: &mut Conn<'_>, ask: &Ask, claim: u64, poll: &dyn Fn() -> Option<Answer>, waiting: &dyn Fn()) -> Result<Answer> {
     let renderer = Renderer::new(ask.font.as_deref());
     let mut tick = Instant::now() + TICK;
-    let mut drawn = false;
+    // The keys the choices are drawn on: the ones asked for, until the service hands over
+    // others (a question that waited for its session's key).
+    let mut drawn: Option<Vec<u8>> = None;
     loop {
         if let Some(answer) = poll() {
             return Ok(answer);
@@ -163,16 +169,24 @@ fn wait(conn: &mut Conn<'_>, ask: &Ask, claim: u64, poll: &dyn Fn() -> Option<An
         };
         match msg {
             ServerMsg::Event(Event::Modules(modules)) if !can_present(&modules) => bail!("lost the keypad or dial"),
-            ServerMsg::Event(Event::Claim(c)) if c.claim == claim && !drawn => {
-                draw(conn, ask, &renderer, &c)?;
-                drawn = true;
+            ServerMsg::Event(Event::Claim(c)) if c.claim == claim => {
+                let keys = match &drawn {
+                    None if c.owns.keys.is_empty() => question_controls().keys,
+                    Some(_) if c.owns.keys.is_empty() => continue,
+                    _ => c.owns.keys.clone(),
+                };
+                if drawn.as_ref() != Some(&keys) {
+                    draw(conn, ask, &renderer, &c, &keys)?;
+                    drawn = Some(keys);
+                }
             }
-            ServerMsg::Event(Event::Claims(list)) if drawn && !list.iter().any(|entry| entry.claim == claim) => {
+            ServerMsg::Event(Event::Claims(list)) if drawn.is_some() && !list.iter().any(|entry| entry.claim == claim) => {
                 return Ok(Answer::Cancelled);
             }
-            ServerMsg::Event(Event::Input(i)) if drawn && i.claim == Some(claim) && i.event == "down" => match i.control.as_str() {
+            ServerMsg::Event(Event::Input(i)) if drawn.is_some() && i.claim == Some(claim) && i.event == "down" => match i.control.as_str() {
                 "key" => {
-                    if let Some((label, _)) = ask.choices.get(i.index as usize) {
+                    let choice = drawn.as_ref().and_then(|keys| keys.iter().position(|&k| k == i.index));
+                    if let Some((label, _)) = choice.and_then(|n| ask.choices.get(n)) {
                         return Ok(Answer::Chose(label.clone()));
                     }
                 }
@@ -184,10 +198,11 @@ fn wait(conn: &mut Conn<'_>, ask: &Ask, claim: u64, poll: &dyn Fn() -> Option<An
     }
 }
 
-fn draw(conn: &mut Conn<'_>, ask: &Ask, renderer: &Renderer, c: &ClaimState) -> Result<()> {
+/// The choices on `keys`, left to right, and the question on the dial.
+fn draw(conn: &mut Conn<'_>, ask: &Ask, renderer: &Renderer, c: &ClaimState, keys: &[u8]) -> Result<()> {
     let white = Color::parse("#ffffff");
-    for index in question_controls().keys {
-        let face = match ask.choices.get(usize::from(index)) {
+    for (n, &index) in keys.iter().enumerate() {
+        let face = match ask.choices.get(n) {
             Some((label, color)) => Face { label: Some(label.clone()), background: Some(*color), text_color: white, ..Default::default() },
             None => Face { background: Color::parse("#000000"), ..Default::default() },
         };
@@ -302,6 +317,34 @@ mod tests {
             input(7, "key", 0, "down"),
         ]);
         assert_eq!(answer.unwrap(), Answer::Chose("No".into()));
+    }
+
+    #[test]
+    fn choices_move_to_the_keys_the_service_hands_over() {
+        let ask = Ask::new("Continue?".into(), vec![("Yes".into(), None), ("No".into(), None)], None).unwrap();
+        let state = |keys: &[u8]| -> ClaimState {
+            serde_json::from_value(serde_json::json!({
+                "claim": 7, "name": "Agent question", "active": !keys.is_empty(),
+                "owns": { "keys": keys, "dial": !keys.is_empty() }, "key_turn": 0, "dial_turn": 0
+            })).unwrap()
+        };
+        let (sender, rx) = channel();
+        // Waiting for its session's key: owns nothing, drawn where it asked; then the middle row.
+        for event in [Event::Claim(state(&[])), Event::Claim(state(&[5, 6, 7, 8, 9])), input(7, "key", 0, "down"), input(7, "key", 6, "down")] {
+            sender.send(ServerMsg::Event(event)).unwrap();
+        }
+        for id in 1..=12 {
+            sender.send(ServerMsg::Response(Response { id, result: None, error: None })).unwrap();
+        }
+        drop(sender);
+        let mut frames = Vec::new();
+        let mut conn = Conn { send: &mut frames, rx, kept: VecDeque::new(), next: 1 };
+        assert_eq!(wait(&mut conn, &ask, 7, &|| None, &|| {}).unwrap(), Answer::Chose("No".into()));
+        let targets: Vec<u8> = frames.lines().map(|line| {
+            let Request::Frame { target, .. } = serde_json::from_str::<RequestMsg>(&line.unwrap()).unwrap().request else { panic!("expected a frame") };
+            target
+        }).collect();
+        assert_eq!(targets, [0, 1, 2, 3, 4, TARGET_DIAL, 5, 6, 7, 8, 9, TARGET_DIAL]);
     }
 
     #[test]

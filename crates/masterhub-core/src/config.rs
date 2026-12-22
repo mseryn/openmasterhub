@@ -675,6 +675,11 @@ pub struct StatusLeds {
     /// The Base LED blinks twice in the new setup's colour when the setup changes.
     #[serde(skip_serializing_if = "is_true")]
     pub blink_on_setup: bool,
+    /// A session's question (a permission request, the `ask` tool) waits for its session key:
+    /// the key flashes, the first press shows the choices, the next brings the session up.
+    /// Off: the choices take the top row and the dial at once.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ask_on_press: bool,
 }
 
 /// The order Claude Code sessions fill the `claude_session` slots in.
@@ -708,6 +713,7 @@ impl Default for StatusLeds {
             working: Color(Rgb::new(0x00, 0x60, 0xff)),
             sort: SessionSort::Urgent,
             blink_on_setup: true,
+            ask_on_press: false,
         }
     }
 }

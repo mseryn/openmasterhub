@@ -441,7 +441,7 @@ pub fn ask_on_hub(q: Question) {
         use masterhub_core::config::Color;
         let choices = vec![("Allow".to_owned(), Color::parse("#2da44e")), ("Skip".to_owned(), Color::parse("#cf222e"))];
         let Ok(mut ask) = Ask::new(q.full.clone(), choices, q.font.clone()) else { return };
-        (ask.ring, ask.from) = (q.ring, q.name.clone());
+        (ask.ring, ask.from, ask.session) = (q.ring, q.name.clone(), Some(q.source.clone()));
         let checked = std::cell::Cell::new(Instant::now());
         let poll = || {
             if checked.get().elapsed() < Duration::from_secs(1) {

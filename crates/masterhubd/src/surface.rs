@@ -100,6 +100,10 @@ pub struct Claim {
     /// The claiming client's process and program name, if known.
     pub pid: Option<u32>,
     pub program: Option<String>,
+    /// The session a question is about (`claude:<id>`).
+    pub session: Option<String>,
+    /// A question waiting for its session's key (`status.ask_on_press`): owns nothing yet.
+    pub hidden: bool,
     /// Last frame per display target.
     pub frames: HashMap<u8, Arc<Vec<u8>>>,
     pub leds: HashMap<LedZone, LedState>,
@@ -109,13 +113,14 @@ impl Claim {
     /// A pattern is a class glob, or `class@title` (both globs) for apps that share a class,
     /// e.g. games started through one launcher (`steam_app_battlenet@World of Warcraft`).
     fn active(&self, app: Option<&str>, title: Option<&str>) -> bool {
-        self.apps.is_empty()
+        !self.hidden
+            && (self.apps.is_empty()
             || app.is_some_and(|a| {
                 self.apps.iter().any(|p| match p.split_once('@') {
                     Some((class, t)) => glob_match(class, a) && glob_match(t, title.unwrap_or_default()),
                     None => glob_match(p, a),
                 })
-            })
+            }))
     }
 }
 
@@ -214,6 +219,8 @@ mod tests {
             priority,
             pid: None,
             program: None,
+            session: None,
+            hidden: false,
             frames: HashMap::new(),
             leds: HashMap::new(),
         }
@@ -263,7 +270,7 @@ mod tests {
 
     #[test]
     fn class_and_title() {
-        let mut c = Claim { name: "wow".into(), controls: Default::default(), apps: vec!["steam_app_battlenet@World of Warcraft".into()], priority: 5, pid: None, program: None, frames: Default::default(), leds: Default::default() };
+        let mut c = Claim { name: "wow".into(), controls: Default::default(), apps: vec!["steam_app_battlenet@World of Warcraft".into()], priority: 5, pid: None, program: None, session: None, hidden: false, frames: Default::default(), leds: Default::default() };
         assert!(c.active(Some("steam_app_battlenet"), Some("World of Warcraft")));
         assert!(!c.active(Some("steam_app_battlenet"), Some("Battle.net")));
         assert!(!c.active(Some("kitty"), Some("World of Warcraft")));

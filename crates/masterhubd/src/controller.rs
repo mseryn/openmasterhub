@@ -84,7 +84,7 @@ pub enum Msg {
     /// An agent's own line for the session `source`; `None` clears it.
     SetNote { source: String, note: Option<masterhub_core::ipc::SessionNote> },
     /// Live surface (see [`crate::surface`]).
-    Claim { claim: u64, name: String, controls: Controls, apps: Vec<String>, priority: i32, pid: Option<u32>, program: Option<String> },
+    Claim { claim: u64, name: String, controls: Controls, apps: Vec<String>, priority: i32, pid: Option<u32>, program: Option<String>, session: Option<String> },
     Release { claim: u64 },
     Backlight { claim: u64, level: Option<u8> },
     /// What OBS widgets show changed (see [`crate::obs`]).
@@ -595,10 +595,14 @@ impl Controller {
                 self.refresh_sessions();
                 self.publish_sessions();
             }
-            Msg::Claim { claim, name, controls, apps, priority, pid, program } => {
+            Msg::Claim { claim, name, controls, apps, priority, pid, program, session } => {
                 log::info!("{name} claims {controls:?} (apps {apps:?}, priority {priority}) as #{claim}");
                 let controls = crate::surface::expand(&controls);
-                let c = Claim { name, controls, apps, priority, pid, program, frames: HashMap::new(), leds: HashMap::new() };
+                let hidden = session.as_deref().is_some_and(|s| self.waits_for_session_key(&name, program.as_deref(), s));
+                if hidden {
+                    log::info!("#{claim} waits for a press of the key of {}", session.as_deref().unwrap_or_default());
+                }
+                let c = Claim { name, controls, apps, priority, pid, program, session, hidden, frames: HashMap::new(), leds: HashMap::new() };
                 self.claims.insert(claim, c);
                 self.reclaim();
                 self.publish_claim(claim);
@@ -1972,12 +1976,65 @@ impl Controller {
         let Some(r) = sessions.get(offset + usize::from(slot)).copied() else { return };
         let (pid, file) = (r.pid, r.file.clone());
         let source = self.statuses.iter().find(|(_, x)| std::ptr::eq(*x, r)).map(|(s, _)| s.clone());
+        // A question waiting for this key: the first press shows it, the next brings the session up.
+        if let Some(s) = &source
+            && self.reveal_questions(s, slot)
+        {
+            return;
+        }
         std::thread::spawn(move || crate::claude::bring_up(pid, file.as_ref()));
         if let Some(r) = source.and_then(|s| self.statuses.get_mut(&s)) {
             r.pressed = now_ms();
             self.update_status();
             self.refresh_sessions();
         }
+    }
+
+    /// Whether a question claim about session `source` waits for that session's key
+    /// (`status.ask_on_press`). Only when the active profile has session keys to press.
+    fn waits_for_session_key(&self, name: &str, program: Option<&str>, source: &str) -> bool {
+        if !self.config.status.ask_on_press || !crate::mcp::ask::is_question(name, program) || !self.statuses.contains_key(source) {
+            return false;
+        }
+        let Some(profile) = self.profile_name().and_then(|p| self.config.profile(p)) else { return false };
+        let session_key = |k: &masterhub_core::config::KeyConfig| matches!(k.press, Some(Action::Session(_)));
+        profile.pages.iter().flat_map(|p| &p.keys).any(session_key) || self.config.pinned.iter().any(|k| session_key(&k.key))
+    }
+
+    /// Keys in a row of the keypad.
+    const KEY_ROW: usize = 5;
+
+    /// Show the questions about session `source` that wait for its key, on a row of keys that
+    /// leaves the pressed key (session `slot`) in view: the top row, else the middle one.
+    /// Whether there were any.
+    fn reveal_questions(&mut self, source: &str, slot: u8) -> bool {
+        let waiting: Vec<u64> = self
+            .claims
+            .ids()
+            .filter(|&id| self.claims.get(id).is_some_and(|c| c.hidden && c.session.as_deref() == Some(source)))
+            .collect();
+        if waiting.is_empty() {
+            return false;
+        }
+        let pressed = self.session_key(slot);
+        let row = if pressed.is_some_and(|k| usize::from(k) < Self::KEY_ROW) { Self::KEY_ROW as u8 } else { 0 };
+        for &id in &waiting {
+            let c = self.claims.get_mut(id).expect("listed above");
+            let keys = c.controls.iter().filter(|x| matches!(x, Control::Key(_))).count().min(Self::KEY_ROW) as u8;
+            c.controls.retain(|x| !matches!(x, Control::Key(_)));
+            c.controls.extend((row..row + keys).map(Control::Key));
+            c.hidden = false;
+        }
+        log::info!("showing {} question(s) of {source} from key {pressed:?}", waiting.len());
+        self.reclaim();
+        self.publish_claim_list();
+        true
+    }
+
+    /// The key on the shown page that brings up session `slot`.
+    fn session_key(&self, slot: u8) -> Option<u8> {
+        let serial = self.serials_of(ModuleKind::Keypad).into_iter().next()?;
+        (0..KEY_COUNT as u8).find(|&i| self.key_ref(&serial, i).is_some_and(|k| k.press == Some(Action::Session(slot))))
     }
 
     /// The connected Bases, in USB order (controller, then port path): the first is the main one.
@@ -3602,6 +3659,50 @@ dial = { press = { page = "next" } }
     }
 
     #[test]
+    fn ask_on_press_holds_a_question_until_its_session_key() {
+        let config = |on: bool| format!(r#"
+[status]
+ask_on_press = {on}
+[[profile]]
+name="Agents"
+[[profile.page]]
+name="Sessions"
+[[profile.page.key]]
+index=0
+widget={{ kind="claude_session", slot=0 }}
+press={{ session=0 }}
+"#);
+        let question = |hub: &mut Controller, claim, session: &str| hub.handle(Msg::Claim {
+            claim, name: "Agent question".into(), controls: Controls { keys: (0..5).collect(), dial: true, ..Default::default() },
+            apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()), session: Some(session.into()),
+        });
+        for on in [false, true] {
+            let mut hub = controller(&config(on));
+            let info = ModuleInfo { kind: ModuleKind::Keypad, serial: "keys".into(), path: String::new(), usb_bus: None, usb_ports: None };
+            hub.handle(Msg::Connected { info, firmware: None, commands: std::sync::mpsc::channel().0, needs_replug: false });
+            hub.handle(Msg::SetStatus { source: "claude:a".into(), status: Some(Status::Attention), pid: None, background: false, detail: None });
+            question(&mut hub, 1, "claude:a");
+            // A session the service does not know: shown at once either way.
+            question(&mut hub, 2, "claude:unknown");
+            assert_eq!(hub.claims.owner(Control::Key(1)), Some(2));
+            hub.handle(Msg::Release { claim: 2 });
+            if !on {
+                assert_eq!(hub.claims.owner(Control::Key(0)), Some(1));
+                continue;
+            }
+            assert_eq!(hub.claims.owner(Control::Key(0)), None);
+            assert_eq!(hub.claims.owner(Control::Dial), None);
+            // The session's key (top row) shows it on the middle row, and stays in view.
+            hub.run_action(Action::Session(0), None, None);
+            assert_eq!(hub.claims.owner(Control::Key(0)), None);
+            assert_eq!(hub.claims.owner(Control::Key(5)), Some(1));
+            assert_eq!(hub.claims.owner(Control::Key(9)), Some(1));
+            assert_eq!(hub.claims.owner(Control::Dial), Some(1));
+            assert!(!hub.reveal_questions("claude:a", 0), "the next press brings the session up");
+        }
+    }
+
+    #[test]
     fn question_owns_key_and_dial_releases_across_cancellation_and_replacement() {
         let mut hub = controller(r#"
 [[profile]]
@@ -3623,7 +3724,7 @@ name="Other"
         connect(&mut hub, "dial", ModuleKind::Dial);
         let claim = |hub: &mut Controller, claim| hub.handle(Msg::Claim {
             claim, name: "Agent question".into(), controls: Controls { keys: vec![2], dial: true, ..Default::default() },
-            apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()),
+            apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()), session: None,
         });
         let start = Instant::now();
         let at = start + Duration::from_secs(1);
@@ -3678,7 +3779,7 @@ name="Other"
         for claim in [17, 18] {
             hub.handle(Msg::Claim { claim, name: "Agent question".into(),
                 controls: Controls { keys: vec![2], dial: true, ..Default::default() },
-                apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()) });
+                apps: vec![], priority: 100, pid: None, program: Some("OpenMasterHUB MCP".into()), session: None });
             let id = hub.question_binding(claim).unwrap();
             assert!(!hub.binding_ready("keys", 2, &id, Instant::now()));
             hub.handle(Msg::Frame { claim, target: 2, jpeg: pixels.clone() });
