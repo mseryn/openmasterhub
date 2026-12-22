@@ -8,6 +8,7 @@ mod audio;
 mod claude;
 mod conditions;
 mod controller;
+mod copilot;
 mod focus;
 mod hid;
 mod homeassistant;
@@ -50,6 +51,7 @@ fn usage() -> String {
     format!(
         "usage: masterhubd [--config PATH] [--check] [--list]
        masterhubd claude-hook   (Claude Code hook, see docs/CLAUDE_CODE.md)
+       masterhubd claude-approve (answer permission prompts on the hub, see docs/CLAUDE_CODE.md)
        masterhubd ctl setup NAME|next|prev|pick
        masterhubd ctl profile NAME|next|prev|pick
        masterhubd ctl pin [toggle|release]
@@ -80,6 +82,10 @@ fn occupied(workers: &[Worker], serial: &str, path: &str) -> bool {
 fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("claude-hook") {
         claude::hook();
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("claude-approve") {
+        claude::approve::hook();
         return Ok(());
     }
     if std::env::args().nth(1).as_deref() == Some("ctl") {

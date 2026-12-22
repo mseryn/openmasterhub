@@ -6,6 +6,7 @@
 //! Claude Code passes the hook event as JSON on stdin. The hook prints nothing (stdout of some
 //! hooks becomes model context) and always succeeds, so it never gets in Claude's way.
 
+pub mod approve;
 pub mod desktop;
 
 use std::io::Read;
@@ -285,6 +286,8 @@ pub struct SessionFile {
     pub cwd: Option<PathBuf>,
     /// `local_<id>` for a session of the Claude desktop app.
     pub host_session_id: Option<String>,
+    /// What started the session: `cli`, `claude-desktop`, `claude-vscode`, ...
+    pub entrypoint: Option<String>,
     /// Milliseconds since the epoch.
     pub started_at: Option<u64>,
 }
@@ -339,6 +342,18 @@ impl SessionFile {
         });
         valid.then(|| format!("claude://code/continue?session={id}"))
     }
+
+    /// `vscode://` link that opens this session in the Claude Code extension for VS Code.
+    pub fn vscode_link(&self) -> Option<String> {
+        if self.entrypoint.as_deref() != Some("claude-vscode") {
+            return None;
+        }
+        let id = self.session_id.as_deref()?;
+        // A UUID, the only shape the extension accepts; anything else is not passed to a shell.
+        let valid = id.len() == 36
+            && id.char_indices().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() });
+        valid.then(|| format!("vscode://anthropic.claude-code/open?session={id}"))
+    }
 }
 
 /// Whether `pid` is still the process that wrote a session file.
@@ -365,9 +380,18 @@ fn claude_dir() -> Option<PathBuf> {
 }
 
 /// Bring a session to the front: open it in the desktop app when it lives there, then focus
-/// the window that holds its process (the desktop app, or the terminal it runs in). Blocks
-/// briefly; run it off the controller thread.
+/// the window that holds its process (the desktop app, or the terminal it runs in). VS Code
+/// sessions go through [`bring_up_vscode`]. Blocks briefly; run it off the controller thread.
 pub fn bring_up(pid: Option<u32>, file: Option<&SessionFile>) {
+    if let Some(f) = file
+        && let Some(link) = f.vscode_link()
+    {
+        return bring_up_vscode(pid, f, Some(&link));
+    }
+    // VS Code's own chat: its window, until a link can open the chat itself.
+    if let Some(f) = file.filter(|f| f.entrypoint.as_deref() == Some(crate::copilot::ENTRYPOINT)) {
+        return bring_up_vscode(pid, f, None);
+    }
     if let Some(link) = file.and_then(SessionFile::desktop_link) {
         log::info!("opening {link}");
         if let Err(e) = open_link(&link) {
@@ -383,6 +407,50 @@ pub fn bring_up(pid: Option<u32>, file: Option<&SessionFile>) {
     }
 }
 
+/// A session in VS Code: bring up the window that has the session's folder open, then hand it
+/// the link that shows the session, if there is one. Every VS Code window belongs to one
+/// process, so the window is told apart by the folder name in its title.
+fn bring_up_vscode(pid: Option<u32>, file: &SessionFile, link: Option<&str>) {
+    let cwd = file.cwd.as_deref();
+    if let Some(cwd) = cwd
+        && let Err(e) = focus_vscode_window(cwd)
+    {
+        log::warn!("focusing the VS Code window of {}: {e:#}", cwd.display());
+    }
+    // `code` alone does not bring the window up when another program has focus (GNOME).
+    let folder = cwd.and_then(|c| c.file_name()).map(|n| n.to_string_lossy().into_owned());
+    if let Some(pid) = pid
+        && let Err(e) = crate::focus::raise(pid, folder.as_deref())
+    {
+        log::warn!("focusing the VS Code window of session {pid}: {e:#}");
+    }
+    let Some(link) = link else { return };
+    log::info!("opening {link}");
+    if let Err(e) = open_link(link) {
+        log::error!("opening {link}: {e:#}");
+    }
+}
+
+/// VS Code hands a `vscode://` link to the window used last, whose extension cannot open a
+/// session that runs in another window: first bring up the window that has the session's folder
+/// open (`code <folder>` focuses it, or opens one), so the link reaches the right one.
+#[cfg(not(windows))]
+fn focus_vscode_window(cwd: &std::path::Path) -> anyhow::Result<()> {
+    use std::process::{Command, Stdio};
+    anyhow::ensure!(cwd.is_absolute() && cwd.is_dir(), "not a folder");
+    let status = Command::new("code").arg(cwd).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    anyhow::ensure!(status.success(), "code exited with {status}");
+    // Let the window come to the front before the link is handed to the last one used.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    Ok(())
+}
+
+/// `code` is a batch file on Windows; not done there yet.
+#[cfg(windows)]
+fn focus_vscode_window(_cwd: &std::path::Path) -> anyhow::Result<()> {
+    Ok(())
+}
+
 #[cfg(not(windows))]
 fn open_link(link: &str) -> anyhow::Result<()> {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
@@ -394,7 +462,7 @@ fn open_link(link: &str) -> anyhow::Result<()> {
 fn open_link(link: &str) -> anyhow::Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // `link` is validated by `desktop_link`, so it holds nothing `cmd` would interpret.
+    // `link` is validated by `desktop_link` or `vscode_link`, so it holds nothing `cmd` would interpret.
     std::process::Command::new("cmd").args(["/C", "start", "", link]).creation_flags(CREATE_NO_WINDOW).spawn()?;
     Ok(())
 }
@@ -446,6 +514,19 @@ mod tests {
 
         let odd = SessionFile { host_session_id: Some("local_a&calc".into()), ..Default::default() };
         assert_eq!(odd.desktop_link(), None);
+    }
+
+    #[test]
+    fn vs_code_sessions_open_in_the_extension() {
+        let id = "2ce8c4d3-0000-4dcb-845c-434ca897fb1c";
+        let file = |entrypoint: &str, id: &str| SessionFile {
+            entrypoint: Some(entrypoint.into()), session_id: Some(id.into()), ..Default::default()
+        };
+        let link = format!("vscode://anthropic.claude-code/open?session={id}");
+        assert_eq!(file("claude-vscode", id).vscode_link(), Some(link));
+        assert_eq!(file("cli", id).vscode_link(), None);
+        assert_eq!(file("claude-vscode", "2ce8c4d3-0000-4dcb-845c-434ca897fb1&").vscode_link(), None);
+        assert_eq!(file("claude-vscode", "not-a-uuid").vscode_link(), None);
     }
 
     /// The status a hook event sets, `Some(None)` when it clears it; `None` for background ones.

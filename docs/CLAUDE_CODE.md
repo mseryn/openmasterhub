@@ -140,8 +140,15 @@ The `session` action brings up the session on that key (on the page shown):
 
 - **Claude desktop app** sessions open in the app (`claude://code/continue?session=local_…`)
   and its window comes to the front.
-- **Terminal** sessions focus the window of the terminal `claude` runs in (Hyprland, Sway or KDE
-  Plasma on Linux, the foreground window on Windows). With several tabs, or tmux, in one terminal
+- **VS Code** sessions (the Claude Code extension) open in the extension
+  (`vscode://anthropic.claude-code/open?session=…`). VS Code passes the link to the window used
+  last, so the service first runs `code <folder>` on the session's folder, which brings up the
+  window that has it open (or opens one; not yet on Windows) and raises it like a terminal's.
+  On GNOME that needs the extension too: without it the window only comes up while you are
+  already in VS Code.
+- **Terminal** sessions focus the window of the terminal `claude` runs in (Hyprland, Sway, KDE
+  Plasma, or GNOME with the [OpenMasterHUB extension](../integrations/gnome-shell/README.md) on
+  Linux, the foreground window on Windows). With several tabs, or tmux, in one terminal
   window, that window comes up but not the tab.
 
 ```toml
@@ -185,6 +192,34 @@ press = { session = 0 }
 ```
 
 The slot counts like the session keys on the same page; scrolling them scrolls the dial too.
+
+## Approve from the hub
+
+`masterhubd claude-approve` is a `PermissionRequest` hook: when a session asks for permission,
+the dial shows the tool and what it would act on (the full command, the file, the URL) under the
+session's name, and the top row of keys shows **Allow**, **Always** and **Deny**. Pressing one
+answers Claude Code. **Always** applies Claude Code's own suggested rule for the request, as its
+prompt's "always allow" does, and is left out when Claude Code suggests none.
+
+Claude Code keeps its own prompt up meanwhile (the terminal, the VS Code panel): whichever is
+answered first wins. When you answer there, the session leaves **attention** and the keys come
+back within a second or two; this needs the status hooks above. Pressing the dial leaves the
+answer to Claude Code's prompt, and so does the hook when the service, the keypad or the dial is
+missing. Several requests at once queue on the top row in arrival order.
+
+Add it next to the status hook (Linux: give the full path when `~/.cargo/bin` is not on the
+`PATH` of the program that starts Claude Code, such as VS Code):
+
+```json
+"PermissionRequest": [{ "hooks": [
+  { "type": "command", "command": "masterhubd claude-hook", "timeout": 5 },
+  { "type": "command", "command": "masterhubd claude-approve" }
+] }]
+```
+
+No `timeout` keeps Claude Code's default of 600 seconds; after that Claude Code ends the hook
+and the hub's keys go back. An allow from this hook is ignored in auto mode
+unless the hook is in a settings file (it is above), and deny rules still win over it.
 
 ## Colours
 

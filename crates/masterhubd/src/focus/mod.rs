@@ -6,6 +6,8 @@
 //! (`raise`) and lists the apps with open windows (`open_apps`).
 
 #[cfg(target_os = "linux")]
+mod gnome;
+#[cfg(target_os = "linux")]
 mod hyprland;
 #[cfg(target_os = "linux")]
 pub(crate) use hyprland::power::spawn as spawn_power;
@@ -29,6 +31,8 @@ pub fn raise(pid: u32, title: Option<&str>) -> anyhow::Result<()> {
         hyprland::raise(pid, title)
     } else if sway::running() {
         sway::raise(pid, title)
+    } else if gnome::running() {
+        gnome::raise(pid, title)
     } else {
         kde::raise(pid, title)
     }
@@ -89,6 +93,8 @@ fn window_list() -> anyhow::Result<Vec<(String, String)>> {
         hyprland::window_list()
     } else if sway::running() {
         sway::window_list()
+    } else if gnome::running() {
+        gnome::window_list()
     } else {
         kde::window_list()
     }

@@ -1,0 +1,7 @@
+{
+  "uuid": "openmasterhub@openmasterhub.github.io",
+  "name": "OpenMasterHUB",
+  "description": "Lets the OpenMasterHUB service (masterhubd) bring a session's window to the front when you press its key on the MasterHUB, and list open windows. GNOME keeps other programs from doing either on Wayland.",
+  "shell-version": ["45", "46", "47", "48", "49"],
+  "url": "https://github.com/hoxton314/openmasterhub"
+}

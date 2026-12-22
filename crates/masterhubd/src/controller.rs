@@ -206,6 +206,8 @@ struct Reporter {
     discovered: bool,
     /// Runs on another machine over SSH, known from the desktop app's session files only.
     remote: bool,
+    /// A session of VS Code's own chat, known from its log only (`copilot:<id>`).
+    copilot: bool,
     /// When it last reported.
     reported: Instant,
     /// What it is doing (Claude Code sessions), from its last hook event that said so.
@@ -245,6 +247,8 @@ pub struct Controller {
     statuses: HashMap<String, Reporter>,
     /// The Claude desktop app's sessions, for those it runs over SSH.
     desktop: crate::claude::desktop::DesktopSessions,
+    /// Agent sessions in VS Code's own chat.
+    copilot: crate::copilot::CopilotSessions,
     /// Counts status reports, to order sessions that started at the same time.
     reports: u64,
     /// The first session shown on the session keys, when there are more sessions than keys
@@ -365,6 +369,7 @@ impl Controller {
             events,
             statuses: HashMap::new(),
             desktop: Default::default(),
+            copilot: Default::default(),
             reports: 0,
             session_offset: 0,
             ticks: 0,
@@ -1746,6 +1751,7 @@ impl Controller {
             }
         }
         changed |= self.follow_remote_sessions();
+        changed |= self.follow_copilot_sessions();
         // Sessions of the desktop app count as checked once it has shown them.
         let views = self.desktop.views();
         for (source, r) in &mut self.statuses {
@@ -1819,12 +1825,38 @@ impl Controller {
         changed || self.statuses.len() != before
     }
 
+    /// Add, update and drop the sessions of VS Code's own chat; whether any changed.
+    fn follow_copilot_sessions(&mut self) -> bool {
+        let open = self.copilot.open();
+        let mut changed = false;
+        for s in &open {
+            let detail = masterhub_core::ipc::SessionDetail { doing: s.asks.clone(), transcript: None, cwd: None };
+            match self.statuses.get_mut(&s.source) {
+                Some(r) => {
+                    changed |= r.set(s.status, &mut self.reports) || r.file.as_ref() != Some(&s.file) || r.detail != detail;
+                    r.file = Some(s.file.clone());
+                    r.detail = detail;
+                }
+                None => {
+                    log::info!("found VS Code chat session {} ({})", s.source, s.file.title().unwrap_or_default());
+                    let mut r = Reporter::new(s.status, Some(s.pid), Some(s.file.clone()), &mut self.reports);
+                    (r.discovered, r.copilot, r.detail) = (true, true, detail);
+                    self.statuses.insert(s.source.clone(), r);
+                    changed = true;
+                }
+            }
+        }
+        let before = self.statuses.len();
+        self.statuses.retain(|source, r| !r.copilot || open.iter().any(|s| &s.source == source));
+        changed || self.statuses.len() != before
+    }
+
     // ───────────────────────────── Claude Code sessions ─────────────────────────────
 
     /// Open Claude Code sessions in the configured order (`[status] sort`).
     fn sessions(&self) -> Vec<&Reporter> {
         let mut v: Vec<&Reporter> =
-            self.statuses.iter().filter(|(source, _)| source.starts_with("claude:")).map(|(_, r)| r).collect();
+            self.statuses.iter().filter(|(source, _)| is_session(source)).map(|(_, r)| r).collect();
         sort_sessions(&mut v, self.config.status.sort);
         v
     }
@@ -2720,6 +2752,11 @@ fn base_of(bus: Option<&str>, ports: &[u8], bases: &[(String, Option<String>, Ve
         .map(|(i, _)| i)
 }
 
+/// Whether a status source is a session with a key: Claude Code, or VS Code's own chat.
+fn is_session(source: &str) -> bool {
+    source.starts_with("claude:") || source.starts_with("copilot:")
+}
+
 #[cfg(target_os = "linux")]
 pub fn process_alive(pid: u32) -> bool {
     std::path::Path::new(&format!("/proc/{pid}")).exists()
@@ -2790,6 +2827,7 @@ impl Reporter {
             file,
             discovered: false,
             remote: false,
+            copilot: false,
             reported: Instant::now(),
             detail: Default::default(),
             note: None,
